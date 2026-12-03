@@ -12,6 +12,18 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="방울톡톡">
 <link rel="stylesheet" href="style.css">
+<style>
+  /* 최근 급수 물통 */
+  .bt-head { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13px; color:var(--ink-2); margin:6px 0 8px; }
+  .bt-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:10px; }
+  .bt-cell { text-align:center; padding:6px 2px 4px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+  .bt-cell .bt-pot { font-weight:700; font-size:13px; }
+  .bt-cell .bt-ml { font-size:12px; font-variant-numeric:tabular-nums; color:var(--ink-2); }
+  .bt-cell .bt-ml b { color:var(--ink); font-size:14px; }
+  .bt-extra { height:24px; display:flex; align-items:center; justify-content:center; gap:2px; font-size:12px; font-weight:700; color:#2b7fc0; }
+  .bt-svg .water { transition: y .8s ease, height .8s ease; }
+  @media (max-width: 340px) { .bt-grid { grid-template-columns:repeat(2, 1fr); } }
+</style>
 </head>
 <body>
 
@@ -39,6 +51,26 @@
   </div>
 
   <div class="alerts" id="alerts"></div>
+
+  <!-- 최근 급수 (자동·수동 모두, 최근 것이 맨 위) -->
+  <div class="record-card" id="recentCard" style="margin:0 0 14px">
+    <div class="record-card-top">
+      <b>🕒 최근 급수 <small class="hint-line">최근 것이 맨 위</small></b>
+      <div class="seg seg-2" id="recentFilter" style="max-width:170px">
+        <button class="seg-btn on" data-rf="all" type="button">전체</button>
+        <button class="seg-btn" data-rf="auto" type="button">자동만</button>
+      </div>
+    </div>
+    <div class="bt-head">
+      <span>💧 준 물 (큰 통 1개 = <b>1000 ml</b>)</span>
+      <div class="seg seg-2" id="recentPeriod" style="max-width:150px">
+        <button class="seg-btn on" data-rp="today" type="button">오늘</button>
+        <button class="seg-btn" data-rp="week" type="button">7일</button>
+      </div>
+    </div>
+    <div id="bottleGrid"></div>
+    <div id="recentList"><div class="chart-empty" style="height:56px">불러오는 중...</div></div>
+  </div>
 
   <!-- 급수 비밀번호 -->
   <section class="panel" id="keyPanel">
@@ -94,7 +126,7 @@
   <!-- 내 기준 자동 급수 -->
   <h2 class="section-title" id="sec-auto">🤖 수분 기준을 내가 정하기 <small class="opt-tag">원할 때만</small></h2>
   <p class="desc">
-    수분 기준 급수가 켜진 화분은 기본으로 <b>보드의 실험 기준</b>(A·C: 흙이 마르면 80ml)으로 판단해요.
+    수분 기준 급수가 켜진 화분은 기본으로 <b>보드의 실험 기준</b>(A·C: 흙이 마르면 1회분)으로 판단해요.
     여기서 켜면 그 대신 <b>내가 정한 %</b>로 판단해요 (10분마다 올라오는 센서값, 인터넷 필요).
   </p>
   <div class="auto-list" id="autoList"></div>
@@ -118,7 +150,7 @@
 const $ = (id) => document.getElementById(id);
 const settings = getSettings();
 const state = { soil: {}, server: null, serverError: null, pumpLog: null, secChoice: {}, busy: {}, autoDraft: {} };
-const SEC_OPTIONS = [2, 3, 5, 10];
+const SEC_OPTIONS = [5, 10, 20];   // 12/03: 펌프 약 12.5 ml/s → 약 60 / 125 / 250 ml
 
 /* ---------- 비밀번호 ---------- */
 function renderKeyPanel() {
@@ -210,7 +242,7 @@ function renderWaterGrid() {
     const installed = PUMP_INSTALLED.includes(id);
     const soil = state.soil[id]?.soil;
     const status = classifyMoisture(soil);
-    const sec = state.secChoice[id] ?? 3;
+    const sec = state.secChoice[id] ?? 5;
     const cmd = latestCmdFor(id);
     const info = cmd ? CMD_STATUS_LABEL[cmd.status] : null;
     const recent = cmd && cmd.created && (Date.now() - new Date(cmd.created).getTime() < 3 * 3600 * 1000);
@@ -258,7 +290,7 @@ $("waterGrid").addEventListener("click", async (ev) => {
   const wBtn = ev.target.closest("[data-water]");
   if (!wBtn) return;
   const pot = wBtn.dataset.water;
-  const sec = state.secChoice[pot] ?? 3;
+  const sec = state.secChoice[pot] ?? 5;
   const note = POT_CONFIG[pot].waterMode === "정해진 시각"
     ? "\n\n(이 화분은 정해진 시각에 급수하는 실험 화분이에요. 버튼 급수는 기록에 '수동'으로 따로 남아요)"
     : "\n\n(버튼 급수는 기록에 '수동'으로 따로 남아요)";
@@ -373,8 +405,8 @@ $("schedList").addEventListener("click", async (ev) => {
 });
 
 /* ---------- 자동 급수 켜고 끄기 (예약 / 수분 기준 큰 스위치) ---------- */
-const BOARD_STATIC_TEXT = "매일 08:00 · 80ml";
-const BOARD_SENSOR_TEXT = "흙이 마르면 80ml (08~18시)";
+const BOARD_STATIC_TEXT = "매일 08:00 · 정해진 양";
+const BOARD_SENSOR_TEXT = "흙이 마르면 1회분 (08~18시)";
 state.swBusy = {};
 
 function switchSub(id, kind, s) {
@@ -530,6 +562,118 @@ $("autoList").addEventListener("click", async (ev) => {
   await refresh();
 });
 
+/* ---------- 최근 급수 (pump_log, 실제로 물이 나온 것만, 최근 것이 위) ---------- */
+state.recentFilter = "all";
+function waterKind(r) {
+  const res = r.result || "";
+  if (r.mode === "sensor") return { icon: "🤖", text: "자동 · 흙이 말라서 (센서)", auto: true };
+  if (r.mode === "static") {
+    if (res === "ok_run") return { icon: "👆", text: "수동 · 시리얼 run", auto: false };
+    if (res === "ok_nullguard") return { icon: "🤖", text: "자동 · 센서 이상 대비 1회분", auto: true };
+    if (res === "ok_fallback") return { icon: "⏰", text: "자동 · 시각 몰라서 비상 급수", auto: true };
+    return { icon: "⏰", text: "자동 · 정해진 시각", auto: true };
+  }
+  if (res === "ok_schedule") return { icon: "⏰", text: "자동 · 앱 예약", auto: true };
+  if (res === "ok_threshold") return { icon: "🤖", text: "자동 · 앱 수분 기준", auto: true };
+  return { icon: "👆", text: "수동 · 버튼/시리얼", auto: false };
+}
+
+state.recentPeriod = "today";
+
+// 펌웨어 0.6.1 이하는 펌프를 5 ml/s 로 계산해서 ml 가 작게 기록됨 → 돈 시간 × 실측 ml/s 로 다시 계산
+function waterMl(r) {
+  const rate = (typeof PUMP_ML_PER_SEC !== "undefined" && PUMP_ML_PER_SEC[r.pot]) || null;
+  const oldFw = /^0\.(?:[0-5]\.|6\.[01](?!\d))/.test(String(r.fw || ""));
+  if (oldFw && rate && r.ms > 0) return Math.round((r.ms / 1000) * rate);
+  return r.ml != null ? Math.round(r.ml) : 0;
+}
+
+// 1000 ml 투명 물통 (fill: 0~1000 ml)
+let bottleUid = 0;
+function bottleSvg(fillMl, w, h, mini) {
+  const id = "btc" + (++bottleUid);
+  const frac = Math.max(0, Math.min(1, fillMl / 1000));
+  const top = 30, bottom = 95;                    // 물이 찰 수 있는 높이 (어깨 ~ 바닥)
+  const y = bottom - frac * (bottom - top);
+  const shape = "M23,11 H37 V19 Q52,23 52,35 V88 Q52,96 44,96 H16 Q8,96 8,88 V35 Q8,23 23,19 Z";
+  const ticks = mini ? "" : [250, 500, 750].map((v) => {
+    const ty = bottom - (v / 1000) * (bottom - top);
+    return `<line x1="40" x2="48" y1="${ty}" y2="${ty}" stroke="#8fb9d9" stroke-width="1"/>`;
+  }).join("") + `<text x="30" y="${top - 3}" text-anchor="middle" font-size="7" fill="#7f9db3">1L</text>`;
+  return `<svg class="bt-svg" width="${w}" height="${h}" viewBox="0 0 60 100" aria-hidden="true">
+    <defs><clipPath id="${id}"><path d="${shape}"/></clipPath></defs>
+    <path d="${shape}" fill="rgba(180,215,240,0.18)"/>
+    <g clip-path="url(#${id})">
+      <rect class="water" x="0" y="${y}" width="60" height="${100 - y}" fill="rgba(52,148,220,0.62)"/>
+      ${frac > 0 && frac < 1 ? `<rect x="0" y="${y}" width="60" height="2.2" fill="rgba(255,255,255,0.55)"/>` : ""}
+    </g>
+    ${ticks}
+    <rect x="22" y="3" width="16" height="8" rx="2" fill="#5d7f99"/>
+    <path d="${shape}" fill="none" stroke="#6f93ad" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M14,40 V80" stroke="rgba(255,255,255,0.7)" stroke-width="2.5" stroke-linecap="round"/>
+  </svg>`;
+}
+
+function renderBottles(rows) {
+  document.querySelectorAll("#recentPeriod .seg-btn").forEach((b) => b.classList.toggle("on", b.dataset.rp === state.recentPeriod));
+  const now = new Date();
+  const since = state.recentPeriod === "today"
+    ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    : now.getTime() - 7 * 24 * 3600 * 1000;
+  const totals = {};
+  POT_IDS.forEach((id) => { totals[id] = 0; });
+  rows.forEach((r) => { if (r.time && r.time.getTime() >= since && totals[r.pot] != null) totals[r.pot] += r.mlFix; });
+  $("bottleGrid").innerHTML = `<div class="bt-grid">${POT_IDS.map((id) => {
+    const total = totals[id];
+    const full = Math.floor(total / 1000);
+    const rest = total - full * 1000;
+    return `<div class="bt-cell" title="${id}: 총 ${total.toLocaleString()} ml">
+      <div class="bt-pot">${id}</div>
+      ${bottleSvg(rest, 48, 80, false)}
+      <div class="bt-ml">${full ? `총 <b>${total.toLocaleString()}</b>` : `<b>${total}</b>`} ml</div>
+      <div class="bt-extra">${full >= 1 ? bottleSvg(1000, 14, 23, true) : ""}${full >= 2 ? `×${full}` : ""}</div>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function renderRecent() {
+  const box = $("recentList");
+  document.querySelectorAll("#recentFilter .seg-btn").forEach((b) => b.classList.toggle("on", b.dataset.rf === state.recentFilter));
+  if (!isConfigured()) { $("bottleGrid").innerHTML = ""; box.innerHTML = `<div class="chart-empty" style="height:56px">config.js 에 시트 ID 를 넣으면 보여요</div>`; return; }
+  if (!state.pumpLog) { box.innerHTML = `<div class="chart-empty" style="height:56px">불러오는 중...</div>`; return; }
+  const all = (state.pumpLog.error || state.pumpLog.missing ? [] : state.pumpLog.rows)
+    .filter((r) => String(r.result || "").startsWith("ok") && ((r.ml || 0) > 0 || (r.ms || 0) > 0))
+    .map((r) => ({ ...r, kind: waterKind(r), mlFix: waterMl(r) }))
+    .filter((r) => state.recentFilter === "all" || r.kind.auto);
+  renderBottles(all);
+  const rows = all.slice(0, 8);
+  if (!rows.length) {
+    box.innerHTML = `<div class="chart-empty" style="height:56px">${state.recentFilter === "auto"
+      ? "아직 자동으로 준 기록이 없어요 (아래 🎛️ 스위치를 켜면 생겨요)" : "아직 물을 준 기록이 없어요"}</div>`;
+    return;
+  }
+  box.innerHTML = rows.map((r, i) => `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;${i ? "border-top:1px solid var(--line);" : ""}">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0">
+        ${bottleSvg(Math.min(r.mlFix, 1000), 18, 30, true)}
+        <div style="min-width:0"><b class="pot-id">${escapeHtml(r.pot)}</b>
+        <span>${r.kind.icon} ${escapeHtml(r.kind.text)}</span></div>
+      </div>
+      <div style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">
+        <b>약 ${r.mlFix} ml</b>${r.ms != null ? ` <small class="hint-line">${(r.ms / 1000).toFixed(1)}초</small>` : ""}<br>
+        <small class="hint-line">${r.time ? formatAgo(r.time) + " · " + formatTime(r.time) : "-"}</small>
+      </div>
+    </div>`).join("");
+}
+$("recentPeriod").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-rp]"); if (!b) return;
+  state.recentPeriod = b.dataset.rp; renderRecent();
+});
+$("recentFilter").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-rf]"); if (!b) return;
+  state.recentFilter = b.dataset.rf; renderRecent();
+});
+
 /* ---------- 기록 ---------- */
 function renderCmdList() {
   const cmds = state.server?.cmds || [];
@@ -578,6 +722,7 @@ function renderAll() {
   renderAutoList();
   renderCmdList();
   renderPumpLog();
+  renderRecent();
 }
 
 /* ---------- 불러오기 ---------- */
@@ -595,7 +740,7 @@ async function refresh() {
   }
   if (isConfigured()) {
     jobs.push((async () => {
-      try { state.pumpLog = await fetchPumpLog(120); }
+      try { state.pumpLog = await fetchPumpLog(1500); }
       catch (e) { state.pumpLog = { error: e.message, rows: [] }; }
     })());
   }
